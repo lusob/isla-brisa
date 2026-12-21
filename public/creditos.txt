@@ -1,0 +1,7 @@
+Reconocimiento de voz local
+Vosk Spanish Model vosk-model-small-es-0.42, Alpha Cephei
+https://alphacephei.com/vosk/models
+Vosk Browser, Ciaran O’Reilly
+https://github.com/ccoreilly/vosk-browser
+Apache License 2.0 (Apache-2.0.txt). Modelo reempaquetado como tar.gz.
+Música original “Brisa al amanecer”, renderizada con FluidSynth y TimGM6mb.
