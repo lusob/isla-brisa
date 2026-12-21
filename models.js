@@ -1,3 +1,26 @@
+import { trainerName, saveTrainer } from "./profile.js";
+import types from "./types.json";
+const typeNames = [
+  "Todos los tipos",
+  "Normal",
+  "Lucha",
+  "Volador",
+  "Veneno",
+  "Tierra",
+  "Roca",
+  "Bicho",
+  "Fantasma",
+  "Acero",
+  "Fuego",
+  "Agua",
+  "Planta",
+  "Eléctrico",
+  "Psíquico",
+  "Hielo",
+  "Dragón",
+  "Siniestro",
+  "Hada",
+];
 import { DRACOLoader } from "three/addons/loaders/DRACOLoader.js";
 import * as T from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
@@ -7,7 +30,9 @@ import { names } from "./beasts";
 const original = { ...names },
   models = {},
   loader = new GLTFLoader();
-loader.setDRACOLoader(new DRACOLoader().setDecoderPath(import.meta.env.BASE_URL + "draco/"));
+loader.setDRACOLoader(
+  new DRACOLoader().setDecoderPath(import.meta.env.BASE_URL + "draco/"),
+);
 import catalog from "./catalog.json";
 const defaults = {
   wp: [4, "Charmander"],
@@ -25,7 +50,12 @@ const defaults = {
 };
 const roster = structuredClone(defaults);
 const storageKey = "isla-equipos";
+export function primaryType(kind, side) {
+  return types[roster[side + kind][0]]?.[0] ?? 1;
+}
 export function label(type, c) {
+  if (!c && rivalTeam) return label(type, "w") + " / " + label(type, "b");
+  if (rivalTeam?.[c + type]) return catalog[rivalTeam[c + type].id];
   if (models[type]) return names[type];
   return c ? roster[c + type][1] : label(type, "w") + " / " + label(type, "b");
 }
@@ -146,19 +176,20 @@ export async function restore() {
   );
 }
 export function attach(actor, type, c) {
-  const { group, clips } = models[type] || models[c + type],
+  const opponent = rivalTeam?.[c + type];
+  const { group, clips } = opponent || models[type] || models[c + type],
     body = new T.Group();
   body.add(clone(group));
   actor.children[0].visible = false;
   actor.add(body);
   const joints = [];
   const key = Object.keys(defaults).find(
-    (k) => defaults[k][0] === roster[c + type][0],
+    (k) => defaults[k][0] === (opponent?.id ?? roster[c + type][0]),
   );
   const nativeIdle = clips.find((c) =>
     /battlewait|defaultwait|battle_idle|^idle$/i.test(c.name),
   );
-  const procedural = !models[type] && !nativeIdle;
+  const procedural = (opponent || !models[type]) && !nativeIdle;
   if (procedural) {
     body.updateMatrixWorld(true);
     body.traverse((bone) => {
@@ -272,7 +303,9 @@ export function editor(container, refresh) {
 }
 async function fromCatalog(key, id) {
   if (!catalog[id]) throw Error("Especie no disponible");
-  const response = await fetch(import.meta.env.BASE_URL + "pokemon/" + id + ".glb");
+  const response = await fetch(
+    import.meta.env.BASE_URL + "pokemon/" + id + ".glb",
+  );
   if (!response.ok) throw Error("Modelo no disponible");
   return load(key, response, id);
 }
@@ -299,9 +332,15 @@ export function teams(dialog, roles, apply) {
     shown = null,
     frame;
   const symbols = { p: "♟", r: "♜", n: "♞", b: "♝", q: "♛", k: "♚" };
-  root.innerHTML = `<h2>Mis equipos</h2><div class="tabs"><button data-side="w">Kael · Fuego</button><button data-side="b">Lyra · Hielo</button></div>
- <div class="builder"><div class="slots"></div><div class="picker"><div class="stage"><output></output></div><input type="search" placeholder="Buscar por nombre o número" aria-label="Buscar Pokémon"><div class="results"></div></div></div>
+  root.innerHTML = `<h2>Mis equipos</h2><label class="trainer">Mi entrenador<input id="trainer" type="text" maxlength="16" placeholder="Kael" autocomplete="off"></label><div class="tabs"><button data-side="w">Kael · Fuego</button><button data-side="b">Lyra · Hielo</button></div>
+ <div class="builder"><div class="slots"></div><div class="picker"><div class="stage"><output></output></div><select aria-label="Tipo de Pokémon" id="typeFilter">${typeNames.map((name, id) => `<option value="${id}">${name}</option>`).join("")}</select><input type="search" placeholder="Buscar por nombre o número" aria-label="Buscar Pokémon"><div class="results"></div></div></div>
  <div class="actions"><button id="original">Restablecer equipo</button><button id="save">Guardar equipos</button></div><div role="alert"></div>`;
+  const trainer = find("#trainer");
+  trainer.value = trainerName();
+  trainer.oninput = () =>
+    (find("[data-side=w]").textContent =
+      (trainer.value.trim() || "Kael") + " · Fuego");
+  trainer.oninput();
   dialog.classList.add("teams");
   dialog.showModal();
   viewer ??= new T.WebGLRenderer({ antialias: true, alpha: true });
@@ -353,7 +392,8 @@ export function teams(dialog, roles, apply) {
       const r = Math.max(size.y * 1.35, Math.hypot(size.x, size.z) * 0.92);
       camera.position.set(0, 0.26 * r, 1.58 * r);
       camera.lookAt(0, 0, 0);
-      find("output").textContent = catalog[id];
+      find("output").textContent =
+        catalog[id] + " · " + types[id].map((i) => typeNames[i]).join(" / ");
       function draw(ms) {
         group.rotation.y = 0.62 * Math.sin(ms * 0.00085);
         viewer.render(scene, camera);
@@ -365,12 +405,16 @@ export function teams(dialog, roles, apply) {
         find("output").textContent = "Modelo no disponible";
     }
   }
-  const search = find("input");
+  const search = find("input[type=search]"),
+    typeFilter = find("#typeFilter");
+  typeFilter.onchange = filter;
   const entries = Object.entries(catalog);
   function filter() {
     const q = search.value.trim().toLowerCase().replace(/^#/, "");
     const matches = entries.filter(
-      ([n, name]) => name.toLowerCase().includes(q) || n.startsWith(q),
+      ([n, name]) =>
+        (!+typeFilter.value || types[n].includes(+typeFilter.value)) &&
+        (name.toLowerCase().includes(q) || n.startsWith(q)),
     );
     const list = find(".results");
     list.innerHTML =
@@ -441,6 +485,7 @@ export function teams(dialog, roles, apply) {
         loaded[k] = await fromCatalog(k, current);
       }
       localStorage.setItem(storageKey, JSON.stringify(draft));
+      saveTrainer(trainer.value);
       for (const k of changed) {
         release(models[k].group);
         models[k] = loaded[k];
@@ -466,4 +511,26 @@ export function teams(dialog, roles, apply) {
     }
   };
   show();
+}
+
+// Tournament opponents have their own lineup. Keep the saved teams untouched.
+let rivalTeam = null;
+export async function setRival(ids) {
+  const next = {};
+  if (ids) {
+    await Promise.all(
+      [..."prnbqk"].map(async (type, i) => {
+        const key = "b" + type;
+        const id = ids[i];
+        try {
+          next[key] = { ...(await fromCatalog(key, id)), id };
+        } catch (e) {
+          console.warn("Modelo no disponible", id, e);
+        }
+      }),
+    );
+  }
+  if (rivalTeam)
+    for (const model of Object.values(rivalTeam)) release(model.group);
+  rivalTeam = ids ? next : null;
 }

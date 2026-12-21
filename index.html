@@ -4,7 +4,7 @@
     name="viewport"
     content="width=device-width, initial-scale=1"
   /><link rel="icon" href="data:," /><title>
-    Isla Brisa • Ajedrez elemental
+    Pokémon Chess · La conquista del archipiélago
   </title>
   <body>
     <header>
@@ -12,15 +12,25 @@
         <i></i>
         <div><strong>Kael</strong><small>Fuego · IA</small><span></span></div>
       </section>
-      <div class="brand">Isla Brisa<small>AJEDREZ ELEMENTAL</small></div>
+      <div class="brand">Pokémon Chess<small>La conquista del archipiélago</small></div>
       <section id="b">
         <i></i>
         <div><strong>Lyra</strong><small>Hielo · IA</small><span></span></div>
       </section>
     </header>
     <output id="listening" hidden aria-live="polite"></output>
+    <div id="finale" hidden>
+      <div id="finalText"></div>
+      <button id="skip">Omitir »</button>
+    </div>
     <footer>
       <div id="status"></div>
+      <div id="adventure">
+        <button id="cup" disabled><em data-lucide="trophy"></em> Torneo</button
+        ><button id="settings" title="Ajustes" disabled>
+          <em data-lucide="settings"></em>
+        </button>
+      </div>
       <nav inert>
         <button id="mode" title="Modo de juego">
           <em data-lucide="swords"></em><b>IA vs IA</b
@@ -36,6 +46,13 @@
         </button>
         <button id="teams" title="Equipos">
           <em data-lucide="users"></em><b>Equipos</b>
+        </button>
+        <button
+          id="pieces"
+          title="Mostrar todas las piezas (Mayús)"
+          aria-pressed="false"
+        >
+          <em data-lucide="eye"></em>
         </button>
         <button id="book" title="Bestiario">
           <em data-lucide="book-open"></em>

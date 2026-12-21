@@ -1,3 +1,9 @@
+import { coronation } from "./coronation";
+import { trainerName } from "./profile.js";
+import { victory } from "./victory";
+import { adventure } from "./adventure";
+
+import { setRival } from "./models";
 import { voiceControl } from "./voice";
 import { parseMove } from "./commands.mjs";
 import { effects, cue } from "./effects";
@@ -12,6 +18,9 @@ import { Chess } from "chess.js";
 import { beast } from "./beasts";
 import {
   createIcons,
+  Eye,
+  Trophy,
+  Settings,
   Mic,
   Music,
   Users,
@@ -28,6 +37,9 @@ import {
 } from "lucide";
 const $ = (s) => document.querySelector(s),
   icons = {
+    Eye,
+    Trophy,
+    Settings,
     Mic,
     Music,
     Users,
@@ -231,7 +243,8 @@ let game = new Chess(),
   last = null;
 const modes = ["IA vs IA", "Jugar vs IA", "Dos jugadores"],
   views = ["Cine", "Tablero", "Cenital"],
-  player = (c) => (c === "w" ? "Kael" : "Lyra");
+  player = (c) =>
+    c === "w" ? trainerName() : cup.playing ? cup.foe.name : "Lyra";
 const roles = {
   p: "Peón",
   b: "Alfil",
@@ -252,13 +265,14 @@ function spawn(s, t, c) {
   scene.add(a);
   actors[s] = a;
 }
-function sync() {
+function sync(position = game) {
   for (let a of Object.values(actors)) {
     a.traverse((o) => o.skeleton?.dispose());
     scene.remove(a);
   }
   actors = {};
-  for (let p of game.board().flat()) if (p) spawn(p.square, p.type, p.color);
+  for (let p of position.board().flat())
+    if (p) spawn(p.square, p.type, p.color);
 }
 function refresh() {
   $("#play").innerHTML =
@@ -266,7 +280,18 @@ function refresh() {
   $("#play").title = paused ? "Continuar" : "Pausar";
   $("#sound").innerHTML =
     '<em data-lucide="' + (sound ? "volume-2" : "volume-x") + '"></em>';
-  $("#mode b").textContent = modes[mode];
+  $("#mode b").textContent = cup.playing ? "Torneo" : modes[mode];
+  $("#w strong").textContent = trainerName();
+  $("#b strong").textContent = player("b");
+  $("#b i").classList.toggle("portrait", cup.playing);
+  $("#b i").style.cssText = cup.playing ? cup.avatar(cup.foe.id) : "";
+  $(".brand small").textContent = cup.playing
+    ? cup.stageName
+    : "La conquista del archipiélago";
+  $("#reset").title = cup.playing ? "Opciones de ronda" : "Reiniciar";
+  $("#cup").lastChild.textContent = cup.playing
+    ? " Ronda " + (cup.round + 1) + "/7"
+    : " Torneo";
   $("#camera b").textContent = views[view];
   $("#speed").textContent = speed + "×";
   createIcons({ icons });
@@ -277,6 +302,9 @@ function refresh() {
       (c === "w" ? "Fuego" : "Hielo") +
       " · " +
       (mode === 2 || (mode === 1 && c === "w") ? "Jugador" : "IA");
+    if (cup.playing)
+      el.querySelector("small").textContent =
+        "Elo " + (c === "w" ? cup.elo : cup.foe.elo);
     el.querySelector("span").textContent = game
       .history({ verbose: true })
       .filter((m) => m.color === c && m.captured)
@@ -346,21 +374,13 @@ function tone(freq, duration, volume) {
 function move(m) {
   pendingVoice = null;
   last = game.move(m);
-  const { from, to, captured, flags, color } = last;
+  cup.saveMove(game);
+  const { captured, color } = last;
   selection = null;
   choices = [];
   hovered = null;
   ren.domElement.title = "";
-  motion = {
-    start: time,
-    duration: captured ? 4.65 : view ? 1.55 : 2.45,
-    shot: game.history().length % 4,
-    actor: actors[from],
-    victim: actors[flags.includes("e") ? to[0] + from[1] : to],
-    a: pos(from),
-    b: pos(to),
-    color: color === "w" ? hot : cold,
-  };
+  startMotion(last, false);
   if (captured) cue(sound && audio, "charge", color === "w", speed);
   else
     cue(
@@ -371,14 +391,84 @@ function move(m) {
     );
   refresh();
 }
+function startMotion({ from, to, captured, flags, color }, replay) {
+  motion = {
+    replay,
+    start: time,
+    duration: captured ? 4.65 : view ? 1.55 : 2.45,
+    shot: game.history().length % 4,
+    actor: actors[from],
+    victim: actors[flags.includes("e") ? to[0] + from[1] : to],
+    a: pos(from),
+    b: pos(to),
+    color: color === "w" ? hot : cold,
+  };
+}
+let finale = null;
+function replayMate() {
+  finale = { view, phase: "replay" };
+  view = 0;
+  sync(new Chess(last.before));
+  startMotion(last, true);
+  motion.shot = 1;
+  motion.duration = motion.victim ? 4.65 : 2.8;
+  document.body.classList.add("encore");
+  $("#finale").hidden = false;
+  $("#finale").dataset.phase = "replay";
+  $("#finalText").textContent = "Repetición · Jaque mate · ½×";
+  $("#skip").textContent = "Ver celebración ›";
+}
+function celebrate() {
+  motion = null;
+  sync();
+  fx.group.visible = false;
+  flash.intensity = 0;
+  for (const a of Object.values(actors)) a.visible = false;
+  coords.visible = false;
+  document.body.classList.add("cinema");
+  finale.phase = "dance";
+  finale.start = time;
+  finale.party = victory(
+    scene,
+    last.color,
+    last.promotion || last.piece,
+    sound && audio,
+  );
+  $("#finale").dataset.phase = "dance";
+  $("#finalText").textContent = "¡Victoria de " + player(last.color) + "!";
+  const mvp = document.createElement("small");
+  mvp.textContent = "★ " + label(last.promotion || last.piece, last.color) + " · " + last.to.toUpperCase() + " ★";
+  $("#finalText").append(mvp);
+  $("#skip").textContent = "Continuar ›";
+}
+function finishShow() {
+  finale.party.dispose();
+  view = finale.view;
+  finale = null;
+  $("#finale").hidden = true;
+  document.body.classList.remove("encore", "cinema");
+  sync();
+  refresh();
+  cup.over(game);
+}
+$("#skip").onclick = () => {
+  if (finale?.phase === "replay") celebrate();
+  else if (finale) finishShow();
+};
 const values = { p: 1, b: 3.2, n: 3.1, r: 5, q: 9, k: 100 };
 function choose() {
+  const skill = cup.playing
+    ? 1 / (1 + Math.exp((1080 - cup.foe.elo) / 378))
+    : 1;
+  const candidates = game.moves({ verbose: true });
+  if (cup.playing && Math.random() < 0.42 * (1 - skill) ** 2)
+    return candidates[Math.floor(Math.random() * candidates.length)];
   let high = -Infinity,
     best;
-  for (let m of game.moves({ verbose: true })) {
+  for (let m of candidates) {
     let p = pos(m.to),
       score =
-        Math.random() * 0.72 +
+        Math.random() * (0.72 + 3.2 * (1 - skill) ** 2) +
         (values[m.captured] || 0) +
         (m.promotion ? values[m.promotion] - 1 : 0);
     score += (7 - Math.abs(p.x) - Math.abs(p.z)) * 0.115;
@@ -388,16 +478,18 @@ function choose() {
     if ("bn".includes(m.piece) && "18".includes(m.from[1])) score += 0.3;
     game.move(m);
     let risk = 0;
-    for (let reply of game.moves({ verbose: true }))
+    for (let reply of game.moves({ verbose: true })) {
+      if (cup.playing && skill > 0.63 && reply.san.endsWith("#")) score -= 100;
       if (reply.captured)
         risk = Math.max(
           risk,
           values[reply.captured] -
             (game.isAttacked(reply.to, m.color) ? values[reply.piece] : 0),
         );
+    }
     if (game.isThreefoldRepetition()) score -= 2;
     game.undo();
-    score -= risk;
+    score -= risk * (0.25 + 0.75 * skill);
     if (score > high) {
       high = score;
       best = m;
@@ -415,17 +507,9 @@ function animate() {
   for (const a of Object.values(actors)) a.visible = true;
 
   let focus = v(0, 0.25, 0),
-    angle = view ? 0 : 0.37 * Math.sin(time * 0.19) + 0.08,
-    elevation =
-      view === 2
-        ? 1.569
-        : view === 1
-          ? 0.99
-          : 0.675 + 0.072 * Math.sin(time * 0.28);
-  let distance = Math.max(
-    view === 2 ? 19.6 : view ? 19.9 : 19.2,
-    (view ? 16.8 : 21.5) / cam.aspect,
-  );
+    angle = 0,
+    elevation = view === 2 ? 1.569 : 0.99;
+  let distance = Math.max(view === 2 ? 19.6 : 19.9, 16.8 / cam.aspect);
   let eye = v(
     Math.sin(angle) * Math.cos(elevation),
     Math.sin(elevation),
@@ -487,11 +571,21 @@ function animate() {
       cinema = !view && u > 0.045 && u < 0.88;
       if (u > 0.255 && !motion.launched) {
         motion.launched = true;
-        cue(sound && audio, "launch", color === hot, speed);
+        cue(
+          sound && audio,
+          "launch",
+          color === hot,
+          motion.replay ? 0.5 : speed,
+        );
       }
       if (hit > 0 && !motion.hit) {
         motion.hit = true;
-        cue(sound && audio, "impact", color === hot, speed);
+        cue(
+          sound && audio,
+          "impact",
+          color === hot,
+          motion.replay ? 0.5 : speed,
+        );
       }
       victim.scale.setScalar(1 - smooth(hit * 1.65));
       victim.position.copy(right).addScaledVector(dir, hit * 0.9);
@@ -564,11 +658,21 @@ function animate() {
       cue(sound && audio, "land", color === hot, speed);
     }
     if (u === 1) {
+      if (motion.replay) {
+        celebrate();
+        return;
+      }
+      if (game.isCheckmate()) {
+        cue(sound && audio, "check", last.color === "w", 1);
+        replayMate();
+        return;
+      }
       if (game.inCheck()) cue(sound && audio, "check", color === hot, speed);
       motion = null;
       sync();
       next = time + 1.2;
       refresh();
+      cup.over(game);
     }
   }
   cam.position.copy(eye);
@@ -579,13 +683,25 @@ function animate() {
     a.shadowPlane.rotation.x = -Math.PI / 2 - a.rotation.x;
     a.children[1].visible = !cinema;
     a.children[2].visible =
-      !motion && (sq === selection || sq === hovered || reveal);
+      !cinema &&
+      (showIcons ||
+        reveal ||
+        (!motion && (sq === selection || sq === hovered)));
   }
 }
+let showIcons = false;
+$("#pieces").onclick = () => {
+  showIcons = !showIcons;
+  $("#pieces").setAttribute("aria-pressed", String(showIcons));
+  $("#pieces").title = showIcons
+    ? "Ocultar iconos"
+    : "Mostrar todas las piezas (Mayús)";
+};
 let hovered = null,
   reveal = false;
 onkeydown = (e) => {
   if (e.key === "Shift") reveal = true;
+  if (e.key === "Escape" && finale) $("#skip").click();
 };
 onkeyup = (e) => {
   if (e.key === "Shift") reveal = false;
@@ -595,6 +711,65 @@ onblur = () => {
   hovered = null;
 };
 const dialog = $("dialog");
+function stagePalette(stage, world = 0) {
+  const palettes = [
+    [0x62c5bc, 0xffebb2, 0xfff0cc],
+    [0x50a872, 0xdceda3, 0xeaffd1],
+    [0x659db8, 0xdaefe3, 0xfff6dc],
+    [0x97bc5b, 0xffdf98, 0xffe6c6],
+    [0xc37351, 0xffcd86, 0xffd5ab],
+    [0x7abede, 0xedfaff, 0xd9eeff],
+    [0x9480c5, 0xffde8a, 0xffedc7],
+  ];
+  const [dark, light, sun] = palettes[stage] || [0x69ba87, 0xffe6b2, 0xfff4dd];
+  tiles.forEach((sq, i) =>
+    sq.material.color
+      .set(((i >> 3) + (i % 8)) % 2 ? dark : light)
+      .lerp(new T.Color(world === 1 ? 0xed6946 : 0x9fe0ff), world ? 0.32 : 0),
+  );
+  key.color.set(sun);
+}
+let ceremony = null;
+const cup = adventure(
+  dialog,
+  async (rival, lineup, moves, stage) => {
+    await setRival(lineup);
+    mode = 1;
+    view = 1;
+    reset();
+    for (const san of moves) last = game.move(san);
+    next = time + 1;
+    sync();
+    document.body.dataset.stage = stage;
+    document.body.dataset.world = cup.world;
+    stagePalette(stage, cup.world);
+    refresh();
+    if (game.isGameOver()) setTimeout(() => cup.over(game), 50);
+  },
+  () => {
+    setRival(null);
+    delete document.body.dataset.stage;
+    delete document.body.dataset.world;
+    stagePalette();
+    mode = 0;
+    view = 0;
+    reset();
+  },
+  (record, done) => {
+    music.pause();
+    ceremony = coronation(record, ren, musicOn, () => {
+      ceremony = null;
+      soundtrack(musicOn);
+      done();
+    });
+  },
+);
+$("#cup").onclick = cup.map;
+$("#settings").onclick = () => cup.settings();
+dialog.addEventListener("close", () => {
+  if ($("#cup").disabled === false) refresh();
+});
+
 function menu(title, items, action, html = "") {
   $("article").innerHTML =
     "<h2>" +
@@ -652,15 +827,19 @@ $("#book").onclick = () => {
   });
 };
 $("#mode").onclick = () =>
-  menu("Nueva partida", modes, (i) => {
+  menu("Nueva partida", [...modes, "Copa Isla Brisa"], (i) => {
+    if (i === 3) return cup.map();
+    if (cup.playing) cup.exit();
     mode = i;
     view = i ? 1 : 0;
     reset();
   });
 $("#reset").onclick = () =>
-  menu("¿Reiniciar la partida?", ["Reiniciar", "Cancelar"], (i) => {
-    if (!i) reset();
-  });
+  cup.playing
+    ? cup.map()
+    : menu("¿Reiniciar la partida?", ["Reiniciar", "Cancelar"], (i) => {
+        if (!i) reset();
+      });
 $("#play").onclick = () => {
   paused = !paused;
   soundtrack(musicOn);
@@ -691,7 +870,7 @@ function soundtrack(enabled) {
   musicOn = enabled;
   $("#music").setAttribute("aria-pressed", String(enabled));
   $("#music").title = enabled ? "Apagar música" : "Activar música";
-  if (enabled && !paused)
+  if (enabled && !paused && !ceremony)
     // El navegador puede bloquear el autoplay: se reintenta en el primer gesto.
     music.play().catch(() => {});
   else music.pause();
@@ -707,6 +886,7 @@ for (const type of ["pointerdown", "keydown"])
   addEventListener(type, unlockAudio, { once: true });
 let pendingVoice = null;
 const voice = voiceControl($("#voice"), $("#listening"), (words) => {
+  if (finale || ceremony) return "Jaque mate";
   const pending = pendingVoice;
   pendingVoice = null;
   if (
@@ -789,6 +969,7 @@ $("#voice").onclick = () => {
     (i) => {
       voice.start(() => {
         if (i < 2) {
+          if (cup.playing) cup.exit();
           mode = i + 1;
           view = 1;
           reset();
@@ -862,15 +1043,33 @@ ren.domElement.onclick = (e) => {
 };
 $("#status").textContent = "Preparando equipos…";
 await restore();
+$("#cup").disabled = $("#settings").disabled = false;
 $("nav").inert = false;
 sync();
 refresh();
+if (cup.active) cup.map();
 let prev = performance.now();
 ren.setAnimationLoop((now) => {
-  const dt = Math.min(0.12, (now - prev) / 1000) * speed;
+  if (ceremony) {
+    prev = now;
+    ceremony(now);
+    return;
+  }
+  const dt =
+    Math.min(0.12, (now - prev) / 1000) *
+    (finale ? (motion?.replay ? 0.5 : 1) : speed);
   prev = now;
   if (!paused && !dialog.open) {
     time += dt;
+    if (finale?.party) {
+      const seconds = time - finale.start;
+      if (seconds < 8.6) {
+        finale.party.draw(seconds, cam);
+        ren.render(scene, cam);
+        return;
+      }
+      finishShow();
+    }
     if (
       !motion &&
       time >= next &&
@@ -900,7 +1099,7 @@ ren.setAnimationLoop((now) => {
     coordsLoading = true;
     document.fonts.load("900 44px Nunito").finally(buildCoords);
   }
-  coords.visible = voice.active;
+  coords.visible = voice.active && !finale;
   if (dialog.open) return;
   if (musicOn)
     music.volume +=
