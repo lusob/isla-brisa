@@ -4,19 +4,42 @@
     name="viewport"
     content="width=device-width, initial-scale=1"
   /><link rel="icon" href="data:," /><title>
-    Pokémon Chess · La conquista del archipiélago
+    Isla Brisa · La conquista del archipiélago
   </title>
-  <script type="module" crossorigin src="/isla-brisa/assets/index-De7zOPCB.js"></script>
+  <script type="module" crossorigin src="/isla-brisa/assets/index-BmZBBIC_.js"></script>
   <link rel="modulepreload" crossorigin href="/isla-brisa/assets/rolldown-runtime-Dl_DZoUm.js">
-  <link rel="stylesheet" crossorigin href="/isla-brisa/assets/index-Kj0IB0xi.css">
+  <link rel="stylesheet" crossorigin href="/isla-brisa/assets/index-ER2vfyIF.css">
 
-  <body>
+  <body class="home">
+    <main id="cover">
+      <h1 class="brand">
+        Isla Brisa<small>La conquista del archipiélago</small>
+      </h1>
+      <div id="startMenu" inert>
+        <button id="campaign">
+          <em data-lucide="trophy"></em> <b>Torneo</b>
+        </button>
+        <button data-mode="1"><em data-lucide="swords"></em>Jugar vs IA</button>
+        <button data-mode="2">
+          <em data-lucide="users"></em>Dos jugadores
+        </button>
+        <button data-mode="0"><em data-lucide="video"></em>IA vs IA</button>
+        <div>
+          <button id="lineup">Equipos</button
+          ><button id="prefs">Ajustes</button>
+        </div>
+      </div>
+      <div id="loading">Preparando equipos…</div>
+    </main>
+    <div id="checkAlert" role="status" hidden></div>
     <header>
       <section id="w">
         <i></i>
         <div><strong>Kael</strong><small>Fuego · IA</small><span></span></div>
       </section>
-      <div class="brand">Pokémon Chess<small>La conquista del archipiélago</small></div>
+      <div class="brand">
+        Isla Brisa<small>La conquista del archipiélago</small>
+      </div>
       <section id="b">
         <i></i>
         <div><strong>Lyra</strong><small>Hielo · IA</small><span></span></div>
@@ -30,14 +53,14 @@
     <footer>
       <div id="status"></div>
       <div id="adventure">
-        <button id="cup" disabled><em data-lucide="trophy"></em> Torneo</button
+        <button id="cup" title="Torneo" disabled><em data-lucide="trophy"></em> Torneo</button
         ><button id="settings" title="Ajustes" disabled>
           <em data-lucide="settings"></em>
         </button>
       </div>
       <nav inert>
         <button id="mode" title="Modo de juego">
-          <em data-lucide="swords"></em><b>IA vs IA</b
+          <em data-lucide="swords"></em><b>Jugar vs IA</b
           ><em data-lucide="chevron-up"></em>
         </button>
         <button id="reset" title="Reiniciar">
