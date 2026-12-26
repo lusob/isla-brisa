@@ -8,3 +8,8 @@ Música original “Brisa al amanecer”, renderizada con FluidSynth y TimGM6mb.
 
 Tipos de especies · PokéAPI
 https://github.com/PokeAPI/pokeapi/blob/master/data/v2/csv/pokemon_types.csv
+
+Motor de ajedrez · Stockfish 19 Lite (WASM, un hilo)
+https://github.com/official-stockfish/Stockfish
+https://github.com/nmrugg/stockfish.js
+GNU General Public License v3 (stockfish/COPYING.txt).
