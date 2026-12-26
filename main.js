@@ -1,12 +1,17 @@
+import { promotionEffect } from "./promotion";
+import { graphics } from "./graphics";
+import { boardFrame } from "./framing.mjs";
+import { portada } from "./portada";
 import { coronation } from "./coronation";
 import { trainerName } from "./profile.js";
 import { victory } from "./victory";
 import { adventure } from "./adventure";
+import { createEngine } from "./engine.mjs";
 
-import { setRival } from "./models";
+import { setRival, primaryType, teamType, actorModel } from "./models";
 import { voiceControl } from "./voice";
 import { parseMove } from "./commands.mjs";
-import { effects, cue } from "./effects";
+import { effects, cue, checkWarning, attacks } from "./effects";
 import { restore, attach, editor, label, teams } from "./models";
 import "./style.css";
 import "@fontsource/nunito/latin-900.css";
@@ -63,8 +68,7 @@ ren.shadowMap.type = T.PCFShadowMap;
 function size() {
   cam.aspect = innerWidth / innerHeight;
   cam.updateProjectionMatrix();
-  ren.setPixelRatio(Math.min(1.6, Math.max(1.25, devicePixelRatio)));
-  ren.setSize(innerWidth, innerHeight);
+  graphics.resize(ren);
 }
 size();
 onresize = size;
@@ -215,6 +219,8 @@ const dust = Array.from({ length: 54 }, () => {
 const flash = new T.PointLight(hot, 0, 4);
 scene.add(flash);
 const fx = effects(scene, texture);
+const promotion = promotionEffect(scene, texture);
+const warning = checkWarning(scene, $("#checkAlert"));
 const shade = new T.Mesh(
   new T.PlaneGeometry(1, 1),
   new T.MeshBasicMaterial({
@@ -230,7 +236,7 @@ shade.position.y = 0.006;
 let game = new Chess(),
   actors = {},
   motion = null,
-  mode = 0,
+  mode = 1,
   view = 0,
   paused = false,
   speed = 1,
@@ -244,7 +250,13 @@ let game = new Chess(),
 const modes = ["IA vs IA", "Jugar vs IA", "Dos jugadores"],
   views = ["Cine", "Tablero", "Cenital"],
   player = (c) =>
-    c === "w" ? trainerName() : cup.playing ? cup.foe.name : "Lyra";
+    c === "w"
+      ? trainerName()
+      : cup.playing
+        ? cup.foe.name
+        : mode === 2
+          ? trainerName("b")
+          : "Lyra";
 const roles = {
   p: "Peón",
   b: "Alfil",
@@ -260,19 +272,48 @@ function spawn(s, t, c) {
   shadow.scale.setScalar(t === "p" ? 1.07 : 1.55);
   a.add(shadow);
   a.shadowPlane = shadow;
+  a.role = t;
+  a.side = c;
+  a.idleTime = 0;
   a.position.copy(pos(s));
   a.rotation.y = c === "w" ? 0 : Math.PI;
   scene.add(a);
   actors[s] = a;
 }
 function sync(position = game) {
-  for (let a of Object.values(actors)) {
+  promotion.clear();
+  const king =
+    position === game && game.inCheck() && !game.isGameOver()
+      ? game
+          .board()
+          .flat()
+          .find((p) => p?.type === "k" && p.color === game.turn()).square
+      : null;
+  warning.set(king, king && pos(king), time);
+  const previous = actors;
+  actors = {};
+  for (const p of position.board().flat()) {
+    if (!p) continue;
+    const old = previous[p.square];
+    if (
+      old &&
+      old.role === p.type &&
+      old.side === p.color &&
+      old.sourceModel === actorModel(p.type, p.color)
+    ) {
+      delete previous[p.square];
+      actors[p.square] = old;
+      old.position.copy(pos(p.square));
+      old.rotation.set(0, p.color === "w" ? 0 : Math.PI, 0);
+      old.visible = true;
+      old.scale.setScalar(1);
+    } else spawn(p.square, p.type, p.color);
+  }
+  for (const a of Object.values(previous)) {
     a.traverse((o) => o.skeleton?.dispose());
     scene.remove(a);
   }
-  actors = {};
-  for (let p of position.board().flat())
-    if (p) spawn(p.square, p.type, p.color);
+  ren.shadowMap.needsUpdate = true;
 }
 function refresh() {
   $("#play").innerHTML =
@@ -285,7 +326,7 @@ function refresh() {
   $("#b strong").textContent = player("b");
   $("#b i").classList.toggle("portrait", cup.playing);
   $("#b i").style.cssText = cup.playing ? cup.avatar(cup.foe.id) : "";
-  $(".brand small").textContent = cup.playing
+  $("header .brand small").textContent = cup.playing
     ? cup.stageName
     : "La conquista del archipiélago";
   $("#reset").title = cup.playing ? "Opciones de ronda" : "Reiniciar";
@@ -299,7 +340,7 @@ function refresh() {
     const el = $("#" + c);
     el.classList.toggle("active", game.turn() === c);
     el.querySelector("small").textContent =
-      (c === "w" ? "Fuego" : "Hielo") +
+      teamType(c) +
       " · " +
       (mode === 2 || (mode === 1 && c === "w") ? "Jugador" : "IA");
     if (cup.playing)
@@ -326,12 +367,19 @@ function refresh() {
               " · " +
               last.from +
               (last.captured ? " × " : " → ") +
-              last.to
+              last.to +
+              (last.captured ? " · " + attacks[motion.element][0] : "")
             : (game.inCheck() ? "Jaque · " : "") +
               "Turno " +
               game.moveNumber() +
               " · " +
               player(game.turn());
+  if (motion?.promotionStart !== undefined)
+    msg =
+      "Coronación · " +
+      roles[last.promotion] +
+      " · " +
+      label(last.promotion, last.color);
   $("#status").textContent = msg;
   for (let tile of tiles)
     tile.material.emissive.setHex(
@@ -348,6 +396,7 @@ function refresh() {
 }
 function reset() {
   pendingVoice = null;
+  cancelAi();
   game.reset();
   last = motion = selection = null;
   choices = [];
@@ -381,7 +430,8 @@ function move(m) {
   hovered = null;
   ren.domElement.title = "";
   startMotion(last, false);
-  if (captured) cue(sound && audio, "charge", color === "w", speed);
+  if (captured)
+    cue(sound && audio, "charge", motion.element === 10, speed, motion.element);
   else
     cue(
       sound && audio,
@@ -391,7 +441,9 @@ function move(m) {
     );
   refresh();
 }
-function startMotion({ from, to, captured, flags, color }, replay) {
+function startMotion({ from, to, captured, flags, color, piece }, replay) {
+  warning.set(null);
+  const element = primaryType(piece, color);
   motion = {
     replay,
     start: time,
@@ -401,7 +453,8 @@ function startMotion({ from, to, captured, flags, color }, replay) {
     victim: actors[flags.includes("e") ? to[0] + from[1] : to],
     a: pos(from),
     b: pos(to),
-    color: color === "w" ? hot : cold,
+    element,
+    color: attacks[element][1],
   };
 }
 let finale = null;
@@ -437,7 +490,12 @@ function celebrate() {
   $("#finale").dataset.phase = "dance";
   $("#finalText").textContent = "¡Victoria de " + player(last.color) + "!";
   const mvp = document.createElement("small");
-  mvp.textContent = "★ " + label(last.promotion || last.piece, last.color) + " · " + last.to.toUpperCase() + " ★";
+  mvp.textContent =
+    "★ " +
+    label(last.promotion || last.piece, last.color) +
+    " · " +
+    last.to.toUpperCase() +
+    " ★";
   $("#finalText").append(mvp);
   $("#skip").textContent = "Continuar ›";
 }
@@ -455,13 +513,20 @@ $("#skip").onclick = () => {
   if (finale?.phase === "replay") celebrate();
   else if (finale) finishShow();
 };
+const engine = createEngine();
+const DEFAULT_ELO = 1000;
+let aiThinking = false,
+  aiRequest = 0;
+function cancelAi() {
+  aiRequest++;
+  aiThinking = false;
+}
 const values = { p: 1, b: 3.2, n: 3.1, r: 5, q: 9, k: 100 };
-function choose() {
-  const skill = cup.playing
-    ? 1 / (1 + Math.exp((1080 - cup.foe.elo) / 378))
-    : 1;
+// Respaldo por si el Worker de Stockfish no está disponible.
+function chooseHeuristic(elo = DEFAULT_ELO) {
+  const skill = 1 / (1 + Math.exp((1080 - elo) / 378));
   const candidates = game.moves({ verbose: true });
-  if (cup.playing && Math.random() < 0.42 * (1 - skill) ** 2)
+  if (Math.random() < 0.42 * (1 - skill) ** 2)
     return candidates[Math.floor(Math.random() * candidates.length)];
   let high = -Infinity,
     best;
@@ -479,7 +544,7 @@ function choose() {
     game.move(m);
     let risk = 0;
     for (let reply of game.moves({ verbose: true })) {
-      if (cup.playing && skill > 0.63 && reply.san.endsWith("#")) score -= 100;
+      if (skill > 0.63 && reply.san.endsWith("#")) score -= 100;
       if (reply.captured)
         risk = Math.max(
           risk,
@@ -497,8 +562,51 @@ function choose() {
   }
   return best;
 }
+function requestAiMove() {
+  if (aiThinking || game.isGameOver()) return;
+  aiThinking = true;
+  const token = ++aiRequest;
+  const fen = game.fen();
+  const elo = cup.playing ? cup.foe.elo : DEFAULT_ELO;
+  const legal = game.moves({ verbose: true });
+  engine
+    .choose(fen, elo, legal)
+    .then((m) => {
+      if (token !== aiRequest || !m) return;
+      if (game.isGameOver() || game.fen() !== fen) return;
+      move(m);
+    })
+    .catch((err) => {
+      console.warn("Stockfish no disponible; usando IA básica:", err);
+      if (token !== aiRequest) return;
+      if (game.isGameOver() || game.fen() !== fen) return;
+      const fallback = chooseHeuristic(elo);
+      if (fallback) move(fallback);
+    })
+    .finally(() => {
+      if (token === aiRequest) aiThinking = false;
+    });
+}
 const clamp = (x) => Math.min(1, Math.max(0, x)),
   smooth = (x) => clamp(x) ** 2 * (3 - 2 * clamp(x));
+function finishMotion() {
+  if (motion.replay) {
+    celebrate();
+    return;
+  }
+  if (game.isCheckmate()) {
+    cue(sound && audio, "check", last.color === "w", 1);
+    replayMate();
+    return;
+  }
+  if (game.inCheck())
+    cue(sound && audio, "check", motion.element === 10, speed);
+  motion = null;
+  sync();
+  next = time + (game.inCheck() ? Math.max(2.2, 1.8 * speed) : 1.2);
+  refresh();
+  cup.over(game);
+}
 function animate() {
   let cinema = false;
   cam.up.set(0, 1, 0);
@@ -506,10 +614,13 @@ function animate() {
   fx.group.visible = false;
   for (const a of Object.values(actors)) a.visible = true;
 
-  let focus = v(0, 0.25, 0),
-    angle = 0,
-    elevation = view === 2 ? 1.569 : 0.99;
-  let distance = Math.max(view === 2 ? 19.6 : 19.9, 16.8 / cam.aspect);
+  const { elevation, offset, distance } = boardFrame(
+    innerWidth,
+    innerHeight,
+    view === 2,
+  );
+  const focus = v(0, 0.25, offset),
+    angle = 0;
   let eye = v(
     Math.sin(angle) * Math.cos(elevation),
     Math.sin(elevation),
@@ -563,7 +674,7 @@ function animate() {
         .clone()
         .add(v(0, last.captured === "p" ? 0.32 : 0.56, 0));
       const tip = source.clone().lerp(target, smooth((u - 0.255) / 0.22));
-      fx.draw(source, tip, u, hit, color, dir, cam);
+      fx.draw(source, tip, u, hit, motion.element, dir, cam);
       actor.rotation.x +=
         0.22 * Math.sin(Math.PI * smooth((u - 0.17) / 0.21)) -
         0.11 * Math.sin(Math.PI * smooth((u - 0.075) / 0.15));
@@ -574,8 +685,9 @@ function animate() {
         cue(
           sound && audio,
           "launch",
-          color === hot,
+          motion.element === 10,
           motion.replay ? 0.5 : speed,
+          motion.element,
         );
       }
       if (hit > 0 && !motion.hit) {
@@ -583,8 +695,9 @@ function animate() {
         cue(
           sound && audio,
           "impact",
-          color === hot,
+          motion.element === 10,
           motion.replay ? 0.5 : speed,
+          motion.element,
         );
       }
       victim.scale.setScalar(1 - smooth(hit * 1.65));
@@ -655,26 +768,42 @@ function animate() {
     }
     if (u >= 0.87 && !motion.landed) {
       motion.landed = true;
-      cue(sound && audio, "land", color === hot, speed);
+      cue(sound && audio, "land", motion.element === 10, speed);
     }
     if (u === 1) {
-      if (motion.replay) {
-        celebrate();
-        return;
-      }
-      if (game.isCheckmate()) {
-        cue(sound && audio, "check", last.color === "w", 1);
-        replayMate();
-        return;
-      }
-      if (game.inCheck()) cue(sound && audio, "check", color === hot, speed);
-      motion = null;
-      sync();
-      next = time + 1.2;
-      refresh();
-      cup.over(game);
+      if (last.promotion) {
+        if (motion.promotionStart === undefined) {
+          motion.promotionStart = time;
+          const element = primaryType(last.promotion, last.color);
+          promotion.begin(last, b, attacks[element][1]);
+          cue(sound && audio, "promotion", false, motion.replay ? 0.5 : speed);
+          refresh();
+        }
+        const phase = clamp((time - motion.promotionStart) / 2.65);
+        if (victim) victim.visible = false;
+        promotion.draw(phase, actor, flash, last.color);
+        if (!view) {
+          const blend = smooth(phase / 0.26) * smooth((1 - phase) / 0.21);
+          const arc = (phase - 0.5) * 1.3;
+          const target = b.clone().add(v(0, 0.94, 0));
+          const radius = Math.max(4.5, 3.8 / cam.aspect);
+          eye.lerp(
+            target
+              .clone()
+              .add(v(Math.sin(arc) * radius, 1.52, Math.cos(arc) * radius)),
+            blend,
+          );
+          focus.lerp(target, blend);
+          cinema = blend > 0.2;
+          if (cinema)
+            for (const obj of Object.values(actors))
+              if (obj !== actor) obj.visible = false;
+        }
+        if (phase === 1) finishMotion();
+      } else finishMotion();
     }
   }
+  warning.draw(time);
   cam.position.copy(eye);
   cam.lookAt(focus);
   document.body.classList.toggle("cinema", cinema);
@@ -734,6 +863,7 @@ const cup = adventure(
   dialog,
   async (rival, lineup, moves, stage) => {
     await setRival(lineup);
+    dismissCover();
     mode = 1;
     view = 1;
     reset();
@@ -751,7 +881,7 @@ const cup = adventure(
     delete document.body.dataset.stage;
     delete document.body.dataset.world;
     stagePalette();
-    mode = 0;
+    mode = 1;
     view = 0;
     reset();
   },
@@ -792,6 +922,7 @@ $("#close").onclick = () => dialog.close();
 $("#teams").onclick = () =>
   teams(dialog, roles, () => {
     motion = null;
+    if (cover) return showCover();
     sync();
     refresh();
   });
@@ -827,7 +958,8 @@ $("#book").onclick = () => {
   });
 };
 $("#mode").onclick = () =>
-  menu("Nueva partida", [...modes, "Copa Isla Brisa"], (i) => {
+  menu("Nueva partida", [...modes, "Torneo", "Volver a la portada"], (i) => {
+    if (i === 4) return showCover();
     if (i === 3) return cup.map();
     if (cup.playing) cup.exit();
     mode = i;
@@ -886,6 +1018,7 @@ for (const type of ["pointerdown", "keydown"])
   addEventListener(type, unlockAudio, { once: true });
 let pendingVoice = null;
 const voice = voiceControl($("#voice"), $("#listening"), (words) => {
+  if (cover || dialog.open) return "Elige un modo de juego";
   if (finale || ceremony) return "Jaque mate";
   const pending = pendingVoice;
   pendingVoice = null;
@@ -1041,15 +1174,84 @@ ren.domElement.onclick = (e) => {
   choices = selection ? game.moves({ square: s, verbose: true }) : [];
   refresh();
 };
+let cover = null;
+function dismissCover() {
+  cover?.dispose();
+  cover = null;
+  document.body.classList.remove("home");
+  $("nav").inert = false;
+}
+function showCover() {
+  if (cup.playing) cup.exit();
+  mode = 1;
+  reset();
+  document.body.classList.remove("cinema");
+  document.body.classList.add("home");
+  $("nav").inert = true;
+  cover?.dispose();
+  cover = portada(ren);
+  $("#campaign b").textContent = cup.active ? "Continuar torneo" : "Torneo";
+}
+$("#campaign").onclick = () => cup.map();
+$("#prefs").onclick = () => cup.settings();
+$("#lineup").onclick = () => $("#teams").click();
+for (const button of document.querySelectorAll("[data-mode]")) {
+  button.onclick = () => {
+    dismissCover();
+    mode = Number(button.dataset.mode);
+    view = mode ? 1 : 0;
+    reset();
+  };
+}
 $("#status").textContent = "Preparando equipos…";
 await restore();
 $("#cup").disabled = $("#settings").disabled = false;
-$("nav").inert = false;
-sync();
-refresh();
-if (cup.active) cup.map();
+$("#startMenu").inert = false;
+$("#loading").hidden = true;
+showCover();
+engine.warmup();
+let fullDetail = graphics.fullDetail;
+let shadowFrame = 0;
+graphics.connect(() => {
+  size();
+  const { shadow, dust: limit } = graphics.profile;
+  ren.shadowMap.enabled = shadow > 0;
+  ren.shadowMap.autoUpdate = shadow === 2048;
+  ren.shadowMap.needsUpdate = true;
+  if (key.shadow.mapSize.x !== shadow) {
+    key.shadow.map?.dispose();
+    key.shadow.map = null;
+    key.shadow.mapSize.set(shadow || 512, shadow || 512);
+  }
+  dust.forEach((p, i) => (p.visible = i < limit));
+  if (fullDetail !== graphics.fullDetail) {
+    fullDetail = graphics.fullDetail;
+    if (cover) {
+      cover.dispose();
+      cover = portada(ren);
+    }
+    if (!motion && !finale) sync();
+  }
+});
 let prev = performance.now();
 ren.setAnimationLoop((now) => {
+  graphics.sample(
+    now - prev,
+    !cover && !ceremony && !paused && !dialog.open && !finale,
+  );
+  if (
+    graphics.profile.shadow === 1024 &&
+    (motion || finale || now - shadowFrame > 100)
+  ) {
+    ren.shadowMap.needsUpdate = true;
+    shadowFrame = now;
+  }
+  if (cover) {
+    const dt = Math.min(0.1, (now - prev) / 1000);
+    prev = now;
+    if (!dialog.open) cover.render(now / 1000, dt);
+    return;
+  }
   if (ceremony) {
     prev = now;
     ceremony(now);
@@ -1072,27 +1274,35 @@ ren.setAnimationLoop((now) => {
     }
     if (
       !motion &&
+      !aiThinking &&
       time >= next &&
-      !game.isGameOver() &&
-      (!mode || (mode === 1 && game.turn() === "b"))
+      (!mode || (mode === 1 && game.turn() === "b")) &&
+      !game.isGameOver()
     )
-      move(choose());
-    for (let i = 0; i < dust.length; i++) {
+      requestAiMove();
+    for (let i = 0; i < graphics.profile.dust; i++) {
       const p = dust[i];
       p.position.y += dt * (0.13 + (i % 6) * 0.043);
       if (p.position.y > 5) p.position.y = -4;
     }
-    for (let [s, obj] of Object.entries(actors)) {
-      obj.children[0].position.y =
-        0.016 * Math.sin(time * 2.7 + pos(s).x + pos(s).z * 3);
+    for (const obj of Object.values(actors)) {
+      obj.idleTime += dt;
+      if (
+        motion?.actor !== obj &&
+        motion?.victim !== obj &&
+        graphics.profile.idle < 60 &&
+        obj.idleTime < 1 / graphics.profile.idle
+      )
+        continue;
       obj.tick?.(
-        dt,
+        obj.idleTime,
         motion?.actor === obj
           ? motion.victim && !motion.hit
             ? "attack"
             : "walk"
           : "idle",
       );
+      obj.idleTime = 0;
     }
   }
   if (voice.active && !coordsLoading) {

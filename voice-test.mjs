@@ -15,7 +15,8 @@ try {
   p.on("console", (m) => {
     if (!m.text().includes("GL Driver")) console.log(m.text().slice(0, 200));
   });
-  await p.goto("http://127.0.0.1:5173/");
+  await p.goto("http://127.0.0.1:5173/isla-brisa/");
+await p.click('[data-mode="2"]');
   await p.waitForSelector("#teams svg");
   await p.click("#music");
   await p.click("#voice");

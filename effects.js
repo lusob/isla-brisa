@@ -1,5 +1,28 @@
 import * as T from "three";
-const V = T.Vector3;
+const V = T.Vector3,
+  white = new T.Color(0xfffce5);
+// Indexed by the primary type IDs in types.json.
+export const attacks = [
+  null,
+  ["Onda pulso", 0xe6bc79, 0xfff6d2],
+  ["Golpe cruzado", 0xe92a19, 0xffbe66],
+  ["Tajo aéreo", 0x6ba9ff, 0xdafbff],
+  ["Bomba lodo", 0x941bbf, 0xee8aff],
+  ["Terremoto", 0xb25211, 0xffbd62],
+  ["Avalancha", 0x80472a, 0xecc17c],
+  ["Tijera X", 0x67a21a, 0xddff37],
+  ["Bola sombra", 0x441189, 0xbb6eff],
+  ["Lluvia de acero", 0x546685, 0xddefff],
+  ["Lanzallamas", 0xff4405, 0xffb015],
+  ["Hidrobomba", 0x0074ef, 0x52eeff],
+  ["Hoja afilada", 0x0d9738, 0x9cff36],
+  ["Rayo", 0xffac00, 0xfff540],
+  ["Psicorrayo", 0xef1367, 0xff86d9],
+  ["Rayo hielo", 0x279aea, 0xa0ffff],
+  ["Pulso dragón", 0x3820ed, 0x4feaff],
+  ["Pulso umbrío", 0x2a1036, 0xc75498],
+  ["Brillo mágico", 0xff62bf, 0xffebb2],
+];
 const vertexShader = `
 varying vec2 coord;
 void main(){
@@ -8,7 +31,8 @@ void main(){
 }`;
 const fragmentShader = `
 varying vec2 coord;
-uniform float time,span,burst,heat;
+uniform float time,span,burst,heat,element;
+uniform vec3 edge,inner;
 float hash(vec2 p){
  vec3 q=fract(vec3(p.xyx)*.1031);
  q+=dot(q,q.yzx+33.33);
@@ -35,10 +59,28 @@ void main(){
  d=min(d,(head-turbulence*.85)/.182);
  float plume=length(vec2(p.x-span,p.y))-(.12+.48*burst);
  d=mix(d,(plume-turbulence)/.16,smoothstep(.0,.24,burst));
+ if(element==13. && burst<.18){
+   float tick=floor(time*92.);
+   float path=100.;
+   for(int i=0;i<3;i++){
+     float seed=tick+float(i)*23.;
+     float h=clamp(p.x,0.,span)*6.;
+     float zig=mix(hash(vec2(floor(h),seed)),hash(vec2(floor(h)+1.,seed)),fract(h))-.5;
+     float offset=(zig*.46+.10*sin(h*1.6+seed))*sin(x*3.14159);
+     float bolt=length(vec2(p.x-clamp(p.x,0.,span),p.y-offset));
+     path=min(path,bolt/(i==0?.055:.023));
+   }
+   d=min(path,head/.145);
+ }else if(element==11.){
+   d*=.92+.19*sin(p.x*19.-time*95.+p.y*6.);
+ }else if(element==16. || element==14. || element==17.){
+   float pulse=sin(p.x*10.-time*64.)*.14;
+   d=min(d,length(vec2(p.x-clamp(p.x,0.,span),abs(y)-abs(pulse)))/.05);
+ }
  float alpha=1.-smoothstep(.88,1.08,d);
- vec3 outside=mix(vec3(.015,.23,1.),vec3(1.,.04,.002),heat);
- vec3 mid=mix(vec3(.09,.92,1.),vec3(1.,.47,.012),heat);
- vec3 core=mix(vec3(.8,1.,1.),vec3(1.,.99,.54),heat);
+ vec3 outside=edge;
+ vec3 mid=inner;
+ vec3 core=mix(vec3(1.),inner,.28);
  vec3 c=mix(core,mid,smoothstep(.12,.52,d));
  c=mix(c,outside,smoothstep(.5,.91,d));
  float halo=.35*exp(-abs(d)*1.5);
@@ -51,8 +93,13 @@ export function effects(scene, texture) {
   const group = new T.Group();
   scene.add(group);
   const uniforms = Object.fromEntries(
-    ["time", "span", "burst", "heat"].map((k) => [k, { value: 0 }]),
+    ["time", "span", "burst", "heat", "element", "edge", "inner"].map((k) => [
+      k,
+      { value: 0 },
+    ]),
   );
+  uniforms.edge.value = new T.Color();
+  uniforms.inner.value = new T.Color();
   const stream = new T.Mesh(
     new T.PlaneGeometry(1, 1),
     new T.ShaderMaterial({
@@ -90,6 +137,41 @@ export function effects(scene, texture) {
     18,
   );
   bits.frustumCulled = crystals.frustumCulled = false;
+  const geometries = {
+    ring: new T.TorusGeometry(1, 0.093, 6, 36),
+    orb: new T.SphereGeometry(1, 12, 8),
+    stone: new T.DodecahedronGeometry(1),
+    blade: new T.OctahedronGeometry(1),
+    arc: new T.TorusGeometry(1, 0.09, 6, 24, Math.PI * 0.82),
+  };
+  const shapes = [
+    "",
+    "ring",
+    "arc",
+    "arc",
+    "orb",
+    "stone",
+    "stone",
+    "blade",
+    "orb",
+    "blade",
+    "",
+    "orb",
+    "blade",
+    "",
+    "ring",
+    "",
+    "ring",
+    "ring",
+    "blade",
+  ];
+  const shots = new T.InstancedMesh(
+    geometries.orb,
+    new T.MeshStandardMaterial({ roughness: 0.36, metalness: 0.18 }),
+    18,
+  );
+  shots.frustumCulled = false;
+  group.add(shots);
   const marker = new T.Object3D();
   const wave = new T.Mesh(
     new T.RingGeometry(0.94, 1, 80),
@@ -108,10 +190,14 @@ export function effects(scene, texture) {
     axis = new V();
   return {
     group,
-    draw(source, tip, u, hit, color, direction, camera) {
+    draw(source, tip, u, hit, element, direction, camera) {
       group.visible = hit < 1 && u > 0.075;
       if (!group.visible) return;
-      const fire = color === 0xff550e;
+      const fire = element === 10;
+      const [, edge, inner] = attacks[element];
+      uniforms.element.value = element;
+      uniforms.edge.value.set(edge);
+      uniforms.inner.value.set(inner);
       const charge = T.MathUtils.smoothstep(u, 0.075, 0.248);
       axis.subVectors(tip, source);
       const span = axis.length();
@@ -129,19 +215,73 @@ export function effects(scene, texture) {
       uniforms.span.value = span;
       uniforms.heat.value = +fire;
       uniforms.burst.value = hit;
-      stream.visible = hit < 0.46;
+      const shape = shapes[element];
+      stream.visible =
+        hit < 0.46 &&
+        (hit > 0 ||
+          span < 0.01 ||
+          [10, 11, 13, 14, 15, 16, 17].includes(element));
+      shots.visible = !!shape;
+      if (shape) {
+        shots.geometry = geometries[shape];
+        shots.material.color.set(inner);
+        shots.material.emissive.set(edge).multiplyScalar(0.45);
+        shots.count = shape === "ring" ? 6 : shape === "arc" ? 4 : 18;
+        for (let i = 0; i < shots.count; i++) {
+          const a = i * 2.4 + u * 18;
+          const f = (i / shots.count + u * 5) % 1;
+          const orbit = shape === "ring" ? 0 : 0.09 + 0.16 * f;
+          marker.position.copy(tip);
+          if (hit) {
+            const r = Math.sqrt(hit) * (0.45 + (i % 6) * 0.21);
+            marker.position.x += Math.cos(a) * r;
+            marker.position.z += Math.sin(a) * r;
+            marker.position.y += hit * (i % 7) * 0.54 - hit * hit * 2.7;
+          } else {
+            marker.position
+              .lerp(source, f)
+              .addScaledVector(up, Math.sin(a) * orbit)
+              .addScaledVector(normal, Math.cos(a) * orbit);
+            if (element === 5) marker.position.y *= 0.16;
+          }
+          marker.quaternion.copy(stream.quaternion);
+          const size =
+            charge * (1 - hit) * (0.68 + 0.32 * Math.sin(i * 17 + 2));
+          if (shape === "ring") {
+            marker.rotateY(Math.PI / 2);
+            marker.scale.setScalar(size * (0.16 + 0.2 * f + hit));
+          } else if (shape === "arc") {
+            marker.rotateZ(i % 2 ? -1.35 : 1.75);
+            marker.rotateX(i % 2 ? 0.68 : -0.68);
+            marker.scale.setScalar(size * (element === 3 ? 0.48 : 0.31));
+          } else if (shape === "blade") {
+            marker.rotateX(a);
+            marker.rotateZ(element === 12 ? a : 0.2);
+            marker.scale.set(0.215 * size, 0.076 * size, 0.021 * size);
+          } else {
+            marker.rotateX(a);
+            marker.rotateY(a);
+            marker.scale.setScalar(
+              size * (element === 11 ? 0.063 : element === 6 ? 0.19 : 0.134),
+            );
+          }
+          marker.updateMatrix();
+          shots.setMatrixAt(i, marker.matrix);
+        }
+        shots.instanceMatrix.needsUpdate = true;
+      }
       aura.position.copy(tip);
-      aura.material.color.set(fire ? 0xff8222 : 0x37adff);
+      aura.material.color.set(edge);
       aura.material.opacity = 0.68 * (1 - hit);
       aura.scale.setScalar(charge * (1.28 + hit * 2));
       wave.visible = hit > 0;
       wave.position.copy(tip);
       wave.position.y = 0.024;
-      wave.material.color.set(fire ? 0xffce52 : 0xb8ffff);
+      wave.material.color.set(inner);
       wave.material.opacity = (1 - hit) ** 2;
       wave.scale.setScalar(Math.sqrt(hit) * 1.54);
-      crystals.visible = !fire;
-      if (!fire) {
+      crystals.visible = element === 15;
+      if (crystals.visible) {
         for (let i = 0; i < crystals.count; i++) {
           const a = i * 2.4,
             f = (u * 8 + i * 0.147) % 1;
@@ -198,17 +338,11 @@ export function effects(scene, texture) {
         bits.setMatrixAt(i, marker.matrix);
         bits.setColorAt(
           i,
-          new T.Color(
-            i % 4 === 0
-              ? 0xfffce5
-              : fire
-                ? i % 2
-                  ? 0xff5712
-                  : 0xffcc18
-                : i % 2
-                  ? 0x58e6ff
-                  : 0x2787ff,
-          ),
+          i % 4 === 0
+            ? white
+            : i % 2
+              ? uniforms.edge.value
+              : uniforms.inner.value,
         );
       }
       bits.instanceColor.needsUpdate = bits.instanceMatrix.needsUpdate = true;
@@ -241,7 +375,7 @@ function mixer(ctx) {
   mixers.set(ctx, value);
   return value;
 }
-export function cue(ctx, kind, fire, speed) {
+export function cue(ctx, kind, fire, speed, element) {
   if (!ctx) return;
   const at = ctx.currentTime,
     rate = Math.sqrt(speed);
@@ -298,6 +432,13 @@ export function cue(ctx, kind, fire, speed) {
     node.start(t);
     node.stop(t + d);
   }
+  if (element === 13 && kind === "launch") {
+    for (let i = 0; i < 16; i++) {
+      sweep(3600 + (i % 4) * 390, 270, 0.08, 0.28, 0.055 * i, "sawtooth");
+      sweep(6200, 460, 0.1, 0.38, 0.055 * i, "noise");
+    }
+    return;
+  }
   if (kind === "step" || kind === "leap") {
     sweep(220, 65, 0.19, 0.28);
     sweep(
@@ -346,8 +487,62 @@ export function cue(ctx, kind, fire, speed) {
   } else if (kind === "land") {
     sweep(170, 54, 0.24, 0.31);
     sweep(680, 140, 0.19, 0.31, 0, "noise");
+  } else if (kind === "promotion") {
+    sweep(250, 980, 0.92, 0.16, 0, "triangle");
+    for (const [i, n] of [523.25, 659.25, 784, 1046.5, 1568].entries()) {
+      sweep(n, n, 0.88, 0.17, 0.59 + i * 0.13);
+      sweep(n * 2, n * 2, 0.48, 0.052, 0.59 + i * 0.13);
+    }
   } else if (kind === "check") {
     for (let i = 0; i < 3; i++)
       sweep([440, 554, 660][i], [440, 554, 660][i], 0.65, 0.24, 0.09 * i);
   }
+}
+
+export function checkWarning(scene, alert) {
+  const group = new T.Group();
+  scene.add(group);
+  group.visible = false;
+  const rings = [0, 1, 2].map(() => {
+    const mesh = new T.Mesh(
+      new T.RingGeometry(0.87, 1, 64),
+      new T.MeshBasicMaterial({
+        color: 0xff3218,
+        transparent: true,
+        side: T.DoubleSide,
+        depthWrite: false,
+      }),
+    );
+    mesh.rotation.x = -Math.PI / 2;
+    group.add(mesh);
+    return mesh;
+  });
+  const lamp = new T.PointLight(0xff2b11, 1, 2.3);
+  lamp.position.y = 0.66;
+  group.add(lamp);
+  let start = 0;
+  return {
+    set(square, position, time) {
+      group.visible = !!square;
+      alert.hidden = !square;
+      if (!square) return;
+      alert.textContent = "¡Jaque! · " + square.toUpperCase();
+      group.position.copy(position);
+      start = time;
+    },
+    draw(time) {
+      if (!group.visible) return;
+      const elapsed = time - start;
+      const pulse = 0.5 + 0.5 * Math.sin(elapsed * 6);
+      lamp.intensity = (elapsed < 1.6 ? 1.9 : 0.6) * (0.25 + pulse);
+      rings.forEach((m, i) => {
+        const t = (elapsed * 0.88 + i * 0.5) % 1;
+        m.position.y = 0.035;
+        m.scale.setScalar(i ? 0.39 + t * 0.4 : 0.46);
+        m.material.opacity = i
+          ? (1 - t) * (elapsed < 1.6 ? 0.9 : 0.34)
+          : 0.6 + 0.35 * pulse;
+      });
+    },
+  };
 }

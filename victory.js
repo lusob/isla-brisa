@@ -6,7 +6,7 @@ const palette = [0xffc225, 0xff5572, 0x24e6db, 0xb484ff, 0xffffb3, 0x7ce883];
 const tau = Math.PI * 2;
 const ease = T.MathUtils.smoothstep;
 
-function makeCrown() {
+export function makeCrown() {
   const crown = new T.Group();
   const gold = new T.MeshStandardMaterial({
     color: 0xffc326,

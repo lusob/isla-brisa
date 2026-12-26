@@ -8,23 +8,22 @@ p.on("pageerror", console.log);
 p.on("console", (m) => {
   if (m.type() === "error") console.log(m.text());
 });
-await p.goto("http://127.0.0.1:5173/");
+await p.goto("http://127.0.0.1:5173/isla-brisa/");
+await p.click('[data-mode="2"]');
 await p.waitForSelector("#teams svg");
 const press = (sel) => p.locator(sel).dispatchEvent("click");
-await press("#mode");
-await p.getByText("Dos jugadores").dispatchEvent("click");
 await press("#camera");
 await p.click("#sound");
 await p.screenshot({ path: "/tmp/topice.jpg" });
 for (const [x, y] of [
-  [631, 557],
-  [631, 431],
-  [569, 243],
-  [569, 369],
-  [380, 557],
-  [380, 494],
-  [569, 369],
-  [631, 431],
+  [637, 583],
+  [637, 437],
+  [563, 217],
+  [563, 363],
+  [344, 583],
+  [344, 510],
+  [563, 363],
+  [637, 437],
 ]) {
   await p.mouse.click(x, y);
   const msg = await p.innerText("#status");

@@ -8,11 +8,6 @@ export const stages = [
   ["Cumbre Nevada", 80, 17],
   ["Palacio del Sol", 47, 10],
 ];
-export const formats = [
-  "Al ganar, rival más fácil",
-  "Al ganar, rival más difícil",
-  "Suizo por puntos",
-];
 export const trainers = [
   ["Nico", 16, 75, 77, 12, 18, 143],
   ["Lía", 10, 47, 123, 15, 12, 127],
@@ -31,7 +26,7 @@ export const trainers = [
   ["Orion", 133, 376, 373, 448, 381, 483],
 ];
 export const scoreText = (n) => String(n).replace(".5", "½").replace("0½", "½");
-export function fresh(elo = 1000, format = 1, world = 0) {
+export function fresh(elo = 1000, world = 0) {
   const players = [
     "Kael",
     ...(worlds[world].names ?? trainers.map((t) => t[0])),
@@ -49,8 +44,7 @@ export function fresh(elo = 1000, format = 1, world = 0) {
   return {
     players,
     world,
-    format,
-    progressionVersion: 2,
+    swiss: true,
     history: [],
     moves: [],
     active: false,
@@ -59,29 +53,22 @@ export function fresh(elo = 1000, format = 1, world = 0) {
 export function rank(t) {
   const tie = (p) => p.met.reduce((sum, id) => sum + t.players[id].points, 0);
   return [...t.players].sort(
-    (a, b) => b.points - a.points ||
-      (a.points === stages.length ? Number(b.id === 0) - Number(a.id === 0) : 0) ||
-      tie(b) - tie(a) || a.id - b.id,
+    (a, b) =>
+      b.points - a.points ||
+      (a.points === stages.length
+        ? Number(b.id === 0) - Number(a.id === 0)
+        : 0) ||
+      tie(b) - tie(a) ||
+      a.id - b.id,
   );
 }
 export function opponent(t) {
-  const me = t.players[0],
-    last = t.history.at(-1);
+  const me = t.players[0];
   if (t.history.length >= stages.length) return null;
-  const previous = last
-    ? t.players[last.id].elo
-    : me.elo + worlds[t.world ?? 0].boost;
-  const step =
-    last && t.format !== 2
-      ? Math.sign(0.5 - last.score) * (t.format === 0 ? 1 : -1)
-      : 0;
+  if (t.active && t.currentOpponent) return t.players[t.currentOpponent];
+  const target = me.elo + worlds[t.world ?? 0].boost;
   function cost(p) {
-    const distance = Math.abs(p.elo - previous);
-    if (t.format === 2)
-      return Math.abs(me.points - p.points) * 10000 + Math.abs(me.elo + worlds[t.world ?? 0].boost - p.elo);
-    return (
-      (step && Math.sign(p.elo - previous) !== step ? 10000 : 0) + distance
-    );
+    return Math.abs(me.points - p.points) * 10000 + Math.abs(target - p.elo);
   }
   return t.players
     .slice(1)
@@ -134,6 +121,7 @@ export function finish(t, score, reason) {
   );
   me.elo += delta;
   t.history.push({ id: rival.id, score, delta, reason });
+  delete t.currentOpponent;
   t.active = false;
   t.moves = [];
 }

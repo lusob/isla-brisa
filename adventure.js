@@ -1,3 +1,4 @@
+import { graphics } from "./graphics";
 import { worlds, squad } from "./worlds.mjs";
 import { label } from "./models";
 import { trainerName } from "./profile.js";
@@ -9,9 +10,9 @@ import {
   scoreText,
   stages as firstStages,
   trainers,
-  formats,
 } from "./tournament.mjs";
 import catalog from "./catalog.json";
+import pkg from "./package.json";
 const storage = "brisa-copa-v1";
 const $ = (s) => document.querySelector(s);
 const avatar = (id) =>
@@ -23,12 +24,33 @@ const avatar = (id) =>
 export function adventure(dialog, begin, leave, celebrate) {
   let state = JSON.parse(localStorage.getItem(storage) || "null") || fresh();
   const save = () => localStorage.setItem(storage, JSON.stringify(state));
-  if (!state.progressionVersion) {
-    if (state.active) state.nextFormat = 1;
-    else state.format = 1;
-    state.progressionVersion = 2;
+  // Keep the opponent of a saved game from the previous pairing rules.
+  if (!state.swiss) {
+    if (state.active && state.format !== 2) {
+      const me = state.players[0],
+        last = state.history.at(-1);
+      const previous = last
+        ? state.players[last.id].elo
+        : me.elo + worlds[state.world ?? 0].boost;
+      const direction = last
+        ? Math.sign(last.score - 0.5) * (state.format === 0 ? -1 : 1)
+        : 0;
+      const cost = (p) =>
+        Math.abs(p.elo - previous) +
+        (direction && Math.sign(p.elo - previous) !== direction ? 10000 : 0);
+      state.currentOpponent = state.players
+        .slice(1)
+        .filter((p) => !me.met.includes(p.id))
+        .sort((a, b) => cost(a) - cost(b))[0].id;
+    }
+    state.swiss = true;
+    delete state.format;
+    delete state.nextFormat;
+    delete state.progressionVersion;
     save();
   }
+  state.initialElo ??=
+    !state.active && !state.history.length ? state.players[0].elo : 1000;
   state.world ??= 0;
   state.hall ??= [];
   const world = () => worlds[state.world];
@@ -55,33 +77,31 @@ export function adventure(dialog, begin, leave, celebrate) {
   }
   dialog.addEventListener("close", () => dialog.classList.remove("atlas"));
   function changeElo(elo) {
-    const seeded = fresh(elo, state.format, state.world);
+    const seeded = fresh(elo, state.world);
     for (const p of state.players) p.elo = seeded.players[p.id].elo;
   }
   function settings(back = false) {
-    open(`<h2>Ajustes del torneo</h2><form id="options"><label>Mi Elo<input type="number" step="1" min="400" max="2800" required value="${state.nextElo ?? me().elo}" /></label>
- <label>Emparejamientos<select>${formats.map((f, i) => `<option value="${i}" ${i === (state.nextFormat ?? state.format) ? "selected" : ""}>${f}</option>`).join("")}</select></label>
- <p id="rule"></p><p>El Elo estima tu nivel dentro del juego. Empiezas en 1000 y cada resultado lo ajusta. Los cambios se aplican desde la próxima ronda.</p><button class="primary">Guardar ajustes</button></form>`);
-    const form = $("#options"),
-      select = form.querySelector("select");
-    select.onchange = () =>
-      ($("#rule").textContent = [
-        "Si pierdes, sube la dificultad. Si ganas, baja.",
-        "Si pierdes, baja la dificultad. Si ganas, sube.",
-        "Rivales con puntuación similar, sin repetir entrenador.",
-      ][select.value]);
-    select.onchange();
+    const started = state.active || round() > 0;
+    const field = (name, title, value) =>
+      `<label>${title}<input name="${name}" type="number" step="1" min="400" max="2800" required value="${value}" /></label>`;
+    open(`<h2>Ajustes</h2><form id="options">
+    ${graphics.controls()}
+    ${field("initial", "Elo inicial", state.initialElo)}
+    <p>De 400 a 2800 · Por defecto 1000. Se aplica al empezar cada copa.</p>
+    ${started && !done() ? field("current", "Elo de esta copa", state.nextElo ?? me().elo) + "<p>Los cambios se aplican en la próxima ronda.</p>" : ""}
+    <p>Sistema suizo · Te enfrentarás a entrenadores con una puntuación similar, sin repetir rival. Entre ellos se prioriza el Elo más cercano al nivel de la isla.</p>
+    <div class="fine version">Versión ${pkg.version}</div>
+    <button class="primary">Guardar ajustes</button></form>`);
+    const form = $("#options");
     form.onsubmit = (e) => {
       e.preventDefault();
-      const elo = Number(form.querySelector("input").value);
+      graphics.set(form.elements.graphics.value);
+      state.initialElo = form.elements.initial.valueAsNumber;
+      const elo = form.elements.current?.valueAsNumber ?? state.initialElo;
       if (state.active) {
-        state.nextFormat = +select.value;
         if (elo !== me().elo) state.nextElo = elo;
         else delete state.nextElo;
-      } else {
-        if (elo !== me().elo) changeElo(elo);
-        state.format = +select.value;
-      }
+      } else if (!done() && elo !== me().elo) changeElo(elo);
       save();
       if (back) map();
       else dialog.close();
@@ -121,6 +141,7 @@ export function adventure(dialog, begin, leave, celebrate) {
     try {
       playing = true;
       await begin(rivalNow, lineup(rivalNow.id), state.moves, round());
+      state.currentOpponent = rivalNow.id;
       state.active = true;
       save();
       dialog.close();
@@ -162,7 +183,8 @@ export function adventure(dialog, begin, leave, celebrate) {
         leave();
       }
       state = {
-        ...fresh(me().elo, state.nextFormat ?? state.format, i),
+        ...fresh(state.initialElo, i),
+        initialElo: state.initialElo,
         hall: state.hall,
       };
       save();
@@ -245,7 +267,7 @@ export function adventure(dialog, begin, leave, celebrate) {
  <div class="panel"><div class="stats">Elo ${me().elo} · ${scoreText(me().points)} pts. · ${pos}.º</div>${result}${card}
  <button id="next" class="primary">${advance ? "Viajar a " + worlds[state.world + 1].name : end ? "Nueva copa" : state.active ? "Continuar partida" : "Jugar ronda " + (round() + 1)}</button>
  <div class="links"><button id="table">Clasificación</button><button id="opts">Ajustes</button></div>
- <div class="links rewards"><button id="worlds">Mundos</button><button id="hall">Salón de la Fama</button></div><div class="fine">${formats[state.nextFormat ?? state.format]} · 1 punto por victoria y ½ por tablas. Gana la copa para conquistar la isla.</div>
+ <div class="links rewards"><button id="worlds">Mundos</button><button id="hall">Salón de la Fama</button></div><div class="fine">Sistema suizo · 1 punto por victoria y ½ por tablas. Gana la copa para conquistar la isla.</div>
  ${state.active ? '<button id="resign">Rendirse esta ronda</button>' : ""}</div></div>`,
       true,
     );
@@ -277,10 +299,6 @@ export function adventure(dialog, begin, leave, celebrate) {
     if (state.nextElo !== undefined) {
       changeElo(state.nextElo);
       delete state.nextElo;
-    }
-    if (state.nextFormat !== undefined) {
-      state.format = state.nextFormat;
-      delete state.nextFormat;
     }
     const record = archive();
     save();

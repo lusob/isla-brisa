@@ -12,7 +12,7 @@ try {
     if (m.type() === "error") console.log(m.text().slice(0, 200));
   });
   await p.goto("http://127.0.0.1:5173/isla-brisa/");
-  await p.click("#cup");
+  await p.click("#campaign");
   console.log(await p.innerText(".panel"));
   await p.screenshot({ path: "/tmp/copa.jpg" });
   await p.click("#opts");
@@ -23,6 +23,7 @@ try {
   await p.waitForSelector("dialog", { state: "hidden" });
   console.log(await p.innerText("#b"));
   await p.reload();
+  await p.click("#campaign");
   await p.waitForSelector("#next");
   console.log(await p.innerText("#next"));
   await p.click("#resign");
@@ -43,14 +44,15 @@ try {
     t,
   );
   await p.reload();
+  await p.click("#campaign");
   await p.click("#next");
   await p.waitForSelector("dialog", { state: "hidden" });
   await p.click("#camera");
   await p.click("#speed");
   await p.click("#speed");
   await p.waitForTimeout(600);
-  await p.mouse.click(819, 369);
-  await p.mouse.click(694, 243);
+  await p.mouse.click(856, 363);
+  await p.mouse.click(710, 217);
   console.log(await p.innerText("#status"));
   await p.waitForSelector('#finale[data-phase="replay"]');
   console.log("Repetición OK");
